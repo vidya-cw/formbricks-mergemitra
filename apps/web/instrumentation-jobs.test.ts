@@ -4,12 +4,16 @@ const mockStartJobsRuntime = vi.fn();
 const mockDebug = vi.fn();
 const mockError = vi.fn();
 const mockGetJobsWorkerBootstrapConfig = vi.fn();
+const mockProcessResponsePipelineJob = vi.fn();
 const TEST_TIMEOUT_MS = 15_000;
 const slowTest = (name: string, fn: () => Promise<void>): void => {
   test(name, fn, TEST_TIMEOUT_MS);
 };
 
 vi.mock("@formbricks/jobs", () => ({
+  JOB_NAMES: {
+    responsePipeline: "response-pipeline.process",
+  },
   startJobsRuntime: mockStartJobsRuntime,
 }));
 
@@ -24,6 +28,10 @@ vi.mock("@formbricks/logger", () => ({
     info: vi.fn(),
     warn: vi.fn(),
   },
+}));
+
+vi.mock("@/modules/response-pipeline/lib/process-response-pipeline-job", () => ({
+  processResponsePipelineJob: mockProcessResponsePipelineJob,
 }));
 
 describe("instrumentation-jobs", () => {
@@ -76,9 +84,37 @@ describe("instrumentation-jobs", () => {
     expect(mockStartJobsRuntime).toHaveBeenCalledTimes(1);
     expect(mockStartJobsRuntime).toHaveBeenCalledWith({
       concurrency: 4,
+      jobHandlerOverrides: {
+        "response-pipeline.process": expect.any(Function),
+      },
       redisUrl: "redis://localhost:6379",
       workerCount: 2,
     });
+
+    const overrides = mockStartJobsRuntime.mock.calls[0]?.[0]?.jobHandlerOverrides;
+    const responsePipelineOverride = overrides?.["response-pipeline.process"];
+
+    expect(responsePipelineOverride).toBeTypeOf("function");
+
+    await responsePipelineOverride?.(
+      {
+        environmentId: "env_123",
+        event: "responseCreated",
+        response: { id: "res_123" },
+        surveyId: "survey_123",
+      },
+      { attempt: 1, jobId: "job_123", jobName: "response-pipeline.process", queueName: "background-jobs" }
+    );
+
+    expect(mockProcessResponsePipelineJob).toHaveBeenCalledWith(
+      {
+        environmentId: "env_123",
+        event: "responseCreated",
+        response: { id: "res_123" },
+        surveyId: "survey_123",
+      },
+      { attempt: 1, jobId: "job_123", jobName: "response-pipeline.process", queueName: "background-jobs" }
+    );
   });
 
   slowTest("reuses the in-flight startup promise", async () => {
